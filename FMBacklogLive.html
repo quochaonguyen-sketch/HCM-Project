@@ -26,8 +26,8 @@
     var source=container.querySelector('.fmt-live-source'),status=container.querySelector('.fmt-live-status'),refresh=container.querySelector('.fmt-live-refresh'),body=container.querySelector('.fmt-live-body');
     function paint(){
       source.classList.toggle('is-error',!!error);refresh.disabled=loading;refresh.setAttribute('aria-busy',String(loading));
-      var local=data&&data.source.mode==='csv-fixture';
-      status.textContent=error?(data?'Sync failed. Showing last loaded data. ':'Could not load Sheet. ')+error:loading?(data?'Checking for changes…':'Connecting to the data source…'):local?'LOCAL CSV samples · '+data.hubDetails.length+' HUBs. Live Google Sheets runs in Apps Script after deployment.':'Google Sheets · '+(data?data.hubDetails.length:0)+' HUBs · Checked '+clock(checkedAt)+' · Auto-refresh every 60s while visible';
+      var local=data&&data.source.mode==='csv-fixture',mock=data&&data.source.mode==='sheet-mock';
+      status.textContent=error?(data?'Sync failed. Showing last loaded data. ':'Could not load Sheet. ')+error:loading?(data?'Checking for changes…':'Connecting to the data source…'):mock?'Google Sheets mock · '+data.hubDetails.length+' HUBs':local?'LOCAL CSV samples · '+data.hubDetails.length+' HUBs. Live Google Sheets runs in Apps Script after deployment.':'Google Sheets · '+(data?data.hubDetails.length:0)+' HUBs · Checked '+clock(checkedAt)+' · Auto-refresh every 60s while visible';
       if(error&&!data)body.innerHTML='<div class="fmt-live-loading">No data loaded. Check access to the source file and use Refresh from Sheet to retry.</div>';
     }
     function schedule(){clearTimeout(timer);if(!stopped)timer=setTimeout(function(){if(!container.isConnected){stop();return}if(document.visibilityState==='hidden'){schedule();return}load(false)},60000)}

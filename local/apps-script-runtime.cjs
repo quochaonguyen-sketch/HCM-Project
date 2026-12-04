@@ -20,7 +20,8 @@ function createRuntime() {
   if(fs.existsSync(hourlyFile))data.backend.sheets['Throughput Hourly D0']=JSON.parse(fs.readFileSync(hourlyFile,'utf8'));
   const stateFile=path.join(__dirname,'state.private.json');
   const saved=fs.existsSync(stateFile)?JSON.parse(fs.readFileSync(stateFile,'utf8')):{};
-  const props=Object.assign({APP_DB_SHEET_ID:'frontend',D0_DB_SHEET_ID:'backend',KPI_DAILY_DB_SHEET_ID:'frontend'},saved.properties||{});
+  const props=Object.assign({APP_DB_SHEET_ID:'frontend',D0_DB_SHEET_ID:'backend',KPI_DAILY_DB_SHEET_ID:'frontend'},
+    data.claims ? {LOST_DB_SHEET_ID:'claims'} : {},saved.properties||{});
   // Rebuild derived caches from the imported workbook on every server restart.
   Object.keys(props).filter(k=>k.startsWith('spx:')).forEach(k=>delete props[k]);
   const userProps={};
@@ -78,7 +79,7 @@ function createRuntime() {
   }
   const books=Object.fromEntries(Object.entries(data).map(([id,b])=>[id,{
     getId:()=>id,getName:()=>b.name,getUrl:()=>'/#dashboard',getSpreadsheetTimeZone:()=>'Asia/Ho_Chi_Minh',
-    getSheetByName:n=>b.sheets[n]?new Sheet(id,n):null,getSheetById:gid=>{const name=Object.keys(b.sheets).find(n=>(b.sheetIds?.[n]||Object.keys(b.sheets).indexOf(n)+1)===gid);return name?new Sheet(id,name):null;},getSheets:()=>Object.keys(b.sheets).map(n=>new Sheet(id,n)),__localFixture:!!b.importedAt,
+    getSheetByName:n=>b.sheets[n]?new Sheet(id,n):null,getSheetById:gid=>{const name=Object.keys(b.sheets).find(n=>(b.sheetIds?.[n]||Object.keys(b.sheets).indexOf(n)+1)===gid);return name?new Sheet(id,name):null;},getSheets:()=>Object.keys(b.sheets).map(n=>new Sheet(id,n)),__localFixture:b.mock||id==='claims'?'sheet-mock':!!b.importedAt,
     insertSheet(n){if(b.sheets[n])throw Error('Sheet exists');b.sheets[n]=[];const s=new Sheet(id,n);s.changed();return s;}
   }]));
   const context=vm.createContext({Date,console,Buffer,Set,Map,

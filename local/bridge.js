@@ -28,8 +28,8 @@
   document.addEventListener('DOMContentLoaded', function () {
     var badge = document.createElement('div');
     var info=window.__LOCAL_DATA__||{};
-    badge.textContent = 'LOCAL · Excel + MOCK · '+(info.hubs||0)+' HUBs · Không kết nối production';
-    badge.title = 'Dữ liệu từ hai file Excel. Các ô/dòng thiếu và nguồn BigQuery dùng MOCK. Xem /api/local-data để kiểm tra nguồn.';
+    badge.textContent = 'LOCAL · '+(info.mode==='LOCAL_SUPABASE_AND_SHEET_MOCK'?'Google Sheets mock':'Excel + mock')+' · '+(info.hubs||0)+' HUBs';
+    badge.title = 'Xem /api/local-data để đối chiếu các nguồn mô phỏng.';
     badge.style.cssText = 'position:fixed;bottom:0;left:0;right:0;z-index:2147483647;background:#9a3412;color:white;text-align:center;font:12px Arial;padding:5px;pointer-events:none';
     document.body.appendChild(badge);
   });

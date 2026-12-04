@@ -8,7 +8,7 @@
  */
 const FAST_BOOT_CFG = Object.freeze({
   CACHE_PREFIX:'spx:workspace-boot:r2',
-  UI_BUILD:'2026.10.16-r143',
+  UI_BUILD:'2026.11.22-claims-scope',
   USER_PROP_PREFIX:'SPX_FAST_BOOT_V01729',
   CACHE_TTL_SEC:21600,
   PROP_CHUNK_CHARS:8000

@@ -55,7 +55,7 @@ function fmPendingRead_(force){
   const book=SpreadsheetApp.openById(cfg.spreadsheetId);
   function read(id,width,name){const sheet=book.getSheetById(id);if(!sheet||sheet.getName()!==name)throw Error('FM_SOURCE_TAB_MISSING: '+name);const rows=sheet.getLastRow();if(rows>cfg.maxRows)throw Error('FM_SOURCE_TOO_LARGE: '+name);return sheet.getRange(1,1,Math.max(4,rows),width).getDisplayValues()}
   const data=fmPendingParse_(read(cfg.deckId,37,'3_Deck_HCM'),read(cfg.visualId,73,'2_Visual'));
-  data.readAt=new Date().toISOString();data.localFixture=book.__localFixture===true;
+  data.readAt=new Date().toISOString();data.localFixture=book.__localFixture||false;
   try{const packed=Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(data),'application/json')).getBytes());if(packed.length<90000)cache.put(key,packed,cfg.cacheSeconds)}catch(ignored){}
   return data;
 }
@@ -76,7 +76,7 @@ function fmPendingScoped_(data,ctx){
   });
   // Source percentages use all HCM; the tracker recalculates them from authorized HUBs.
   const scopedTops=tops.map(row=>Object.assign({},row,{sharePct:null,cumulativePct:null}));
-  return {trackerMeta:data.trackerMeta,validationMeta:data.validationMeta,zoneRows:zones,topHubRows:scopedTops,hubDetails:details,scope:ctx.scope,source:{spreadsheetId:FM_PENDING_CFG.spreadsheetId,deckGid:FM_PENDING_CFG.deckId,visualGid:FM_PENDING_CFG.visualId,readAt:data.readAt,pollSeconds:FM_PENDING_CFG.pollSeconds,mode:data.localFixture?'csv-fixture':'google-sheets',matchedHubs:details.length,requestedHubs:ctx.codes.length}};
+  return {trackerMeta:data.trackerMeta,validationMeta:data.validationMeta,zoneRows:zones,topHubRows:scopedTops,hubDetails:details,scope:ctx.scope,source:{spreadsheetId:FM_PENDING_CFG.spreadsheetId,deckGid:FM_PENDING_CFG.deckId,visualGid:FM_PENDING_CFG.visualId,readAt:data.readAt,pollSeconds:FM_PENDING_CFG.pollSeconds,mode:data.localFixture==='sheet-mock'?'sheet-mock':data.localFixture?'csv-fixture':'google-sheets',matchedHubs:details.length,requestedHubs:ctx.codes.length}};
 }
 function getFmPendingSnapshot(request){
   const r=request||{},ctx=flmTeamContext_('backlog',r); // Authorize before reading a shared cache.

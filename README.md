@@ -83,3 +83,11 @@ FTE Resource có lựa chọn **Staff / Outsource (BPO)**, dùng danh sách và 
 Cache nhân sự theo ngày Việt Nam: CacheService chia nhỏ giữ tối đa 21.600 giây; bản nén bền trong tab ẩn `_People Resource Cache` của chính backend giúp không phải đọc lại nguồn khi cache tạm bị xóa sớm. Ba dòng cache Rider/FTE/BPO được ghi đè khi đổi ngày, không tích lũy bản sao theo ngày. Lần truy cập đầu tiên sau 00:00 làm mới module tương ứng; không cần trigger. Nút Làm mới bỏ qua cả hai tầng và đọc lại nguồn ngay. Backend cần quyền ghi để tạo/cập nhật tab cache; nếu ghi lỗi, app vẫn trả dữ liệu thật và hiện cảnh báo cache ngày chưa lưu được. Các tab nguồn không bị sửa.
 
 Local: dùng Python có openpyxl chạy `local/import-people.py "<backend.xlsx>" "<bpo.csv>"`, rồi restart server (tham số BPO tùy chọn). Nguồn được lưu trong `local/people-source.private.json` (ngoài Git/production), không thay dữ liệu D0 của workbook local cũ. Kiểm thử bằng `node local/people-sheets.test.cjs`, `node local/people.test.cjs` và `node local/check.cjs`. Gói `ingestion/rider-repair/` là bản lưu quy trình BigQuery cũ, không còn cần cho các module này và không được export vào dashboard.
+
+## Compensated & Lost
+
+Apps Script đọc Lost, Prelost và Alert qua Supabase. Đặt `FLM_CLAIMS_SUPABASE_KEY` trong Script Properties bằng khóa có quyền đọc ba bảng Claims. Giới hạn quyền đọc trực tiếp của vai trò `anon` trên Supabase để mọi lượt xem dữ liệu đơn đi qua kiểm tra quyền của ứng dụng. Các dòng live cần có `hub_code` khớp mã HUB trong Permission. Local dùng workbook Claims mock nếu có và hiển thị nhãn nguồn tương ứng.
+
+Admin, ROM và SAOM có báo cáo Zone theo Permission. AOM và SUP xem theo HUB. Lead xem mã đơn trong HUB được gán. Cột `ROM` trong Permission là tùy chọn. Khi đổi mapping, làm mới Permission để áp dụng. Mỗi nguồn đếm một bản ghi theo mã đơn, HUB và ngày. KPI, bảng và CSV áp dụng cùng bộ lọc. Loss Rate dùng tổng bản ghi Lost chia tổng LM Forward Inbound trong cùng kỳ, với đầy đủ sản lượng theo ngày và HUB.
+
+Kiểm thử logic bằng `node local/claims-report.test.cjs`.

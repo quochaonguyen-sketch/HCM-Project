@@ -9,7 +9,7 @@
  *    no server round-trip on every scope click
  *
  * AUTH RANK — SOURCE OF TRUTH
- * ADMIN > SAOM > AOM > SUP > HUB
+ * ADMIN > ROM > SAOM > AOM > SUP > HUB
  *
  * ADMIN:
  *   HCM City + SAOM + AOM + SUP + HUB
@@ -38,7 +38,7 @@ const APP = Object.freeze({
 
   // Runtime authorization uses ONLY these two sheets:
   // 1) Adhoc user  -> managed ADMIN / NORMAL accounts + audit
-  // 2) Permission  -> automatic SAOM / AOM / SUP / HUB
+  // 2) Permission  -> automatic ROM / SAOM / AOM / SUP / HUB
   USER_SHEET: 'Adhoc user',
   PERMISSION_SHEET: 'Permission',
   PERMISSION_SHEET_ALIASES: ['Permission', 'Permissions'],
@@ -808,11 +808,11 @@ const CACHE_CFG = Object.freeze({
   // - persistent compressed snapshot for small/medium models
   // - materialized period sheet for Daily KPI facts
   // - writes invalidate only the minimum affected cache
-  PERMISSION_MODEL_KEY: 'spx:v01716:permission-model',
+  PERMISSION_MODEL_KEY: 'spx:v01717:permission-model',
   PERMISSION_TTL_SEC: 21600,
   ADMIN_INDEX_KEY: 'spx:v140:admin-index',
   ADMIN_INDEX_TTL_SEC: 1800,
-  ACCESS_KEY_PREFIX: 'spx:v01716:access',
+  ACCESS_KEY_PREFIX: 'spx:v01717:access',
   ACCESS_TTL_SEC: 1800,
 
   KPI_MODEL_KEY: 'spx:v01776:kpi-model',
@@ -837,7 +837,7 @@ const CACHE_CFG = Object.freeze({
 const RUNTIME_CFG = Object.freeze({
   PERSIST_PREFIX: 'spx:v140:persist',
   PERSIST_CHUNK_CHARS: 8000,
-  PERMISSION_PERSIST_KEY: 'permission-v01716',
+  PERMISSION_PERSIST_KEY: 'permission-v01717',
   ADMIN_PERSIST_KEY: 'admin-index',
   KPI_META_PERSIST_KEY: 'kpi-meta',
   DAILY_META_PERSIST_KEY: 'daily-meta',
@@ -2120,6 +2120,7 @@ function permissionRoleEmailsFromStations_(stations) {
   }
 
   (stations || []).forEach(function(s) {
+    (s.rom || []).forEach(add);
     (s.saom || []).forEach(add);
     (s.aom || []).forEach(add);
     (s.sup || []).forEach(add);
@@ -2324,6 +2325,7 @@ function buildPermissionModel_() {
           ['zone']
         ),
 
+        rom:[],
         saom:[],
         aom:[],
         sup:[],
@@ -2336,6 +2338,8 @@ function buildPermissionModel_() {
       stationWork[stationKey];
 
     station.sourceRowCount += 1;
+
+    mergeEmailList_(station.rom, extractEmails_(permissionCellAny_(row, map, ['rom'])));
 
     mergeEmailList_(
       station.saom,
@@ -2458,7 +2462,7 @@ function buildPermissionModel_() {
 
     // IMPORTANT:
     // Existing rank engine is untouched:
-    // SAOM > AOM > SUP > HUB/Lead.
+    // ROM > SAOM > AOM > SUP > HUB/Lead.
     users:
       buildPermissionUsers_(
         stations,
@@ -2543,6 +2547,7 @@ function buildPermissionUsers_(stations, employeeDirectory) {
     if (!work[email]) {
       work[email] = {
         email:email,
+        ROM:{},
         SAOM:{},
         AOM:{},
         SUP:{},
@@ -2559,6 +2564,7 @@ function buildPermissionUsers_(stations, employeeDirectory) {
   }
 
   stations.forEach(function(station) {
+    (station.rom || []).forEach(function(email) { add(email, 'ROM', station); });
     (station.saom || []).forEach(function(email) { add(email, 'SAOM', station); });
     (station.aom || []).forEach(function(email) { add(email, 'AOM', station); });
     (station.sup || []).forEach(function(email) { add(email, 'SUP', station); });
@@ -2570,11 +2576,12 @@ function buildPermissionUsers_(stations, employeeDirectory) {
     const w = work[email];
 
     // Permission priority inside Permission sheet:
-    // SAOM > AOM > SUP > HUB.
+    // ROM > SAOM > AOM > SUP > HUB.
     // IMPORTANT: only stations assigned at the winning rank are used. Lower
     // role appearances must never expand the user's scope.
     let rank = 'HUB';
-    if (Object.keys(w.SAOM).length) rank = 'SAOM';
+    if (Object.keys(w.ROM).length) rank = 'ROM';
+    else if (Object.keys(w.SAOM).length) rank = 'SAOM';
     else if (Object.keys(w.AOM).length) rank = 'AOM';
     else if (Object.keys(w.SUP).length) rank = 'SUP';
 
@@ -2656,7 +2663,7 @@ function getPermissionAdminView(forceRefresh) {
       };
     })
     .sort(function(a, b) {
-      const p = {SAOM: 1, AOM: 2, SUP: 3, HUB: 4};
+      const p = {ROM: 0, SAOM: 1, AOM: 2, SUP: 3, HUB: 4};
       return (p[a.rank] - p[b.rank]) || a.email.localeCompare(b.email);
     });
 
@@ -2684,6 +2691,7 @@ function getPermissionAdminView(forceRefresh) {
         long: s.long,
         district: s.district,
         zone: s.zone,
+        rom: s.rom || [],
         saom: s.saom || [],
         aom: s.aom || [],
         sup: s.sup || [],
@@ -5608,6 +5616,7 @@ function mergeStationCatalogs_(primaryStations, extraStations) {
         district:s.district || '',
         address:s.address || '',
         ward:s.ward || '',
+        rom:(s.rom || []).slice(),
         saom:(s.saom || []).slice(),
         aom:(s.aom || []).slice(),
         sup:(s.sup || []).slice(),
@@ -5625,6 +5634,7 @@ function mergeStationCatalogs_(primaryStations, extraStations) {
       if (s.district) x.district = s.district;
       if (s.address) x.address = s.address;
       if (s.ward) x.ward = s.ward;
+      if (s.rom) x.rom = s.rom.slice();
       if (s.saom) x.saom = s.saom.slice();
       if (s.aom) x.aom = s.aom.slice();
       if (s.sup) x.sup = s.sup.slice();
@@ -5693,15 +5703,15 @@ function buildDrillContext_(access, permissionModel) {
     };
   }
 
-  if (rank === 'SAOM') {
-    const root = buildSaomDrillNode_(access.email, allowedStations);
+  if (rank === 'ROM' || rank === 'SAOM') {
+    const root = buildSaomDrillNode_(access.email, allowedStations, rank);
     return {
       rank:rank,
-      rootLevel:'SAOM',
+      rootLevel:rank,
       root:root,
-      saoms:[root],
+      saoms:rank==='ROM'?uniqueEmailsFromStations_(allowedStations, 'saom').map(email=>buildSaomDrillNode_(email,allowedStations)):[root],
       aoms:root.aoms || [],
-      defaultPath:{ saomEmail:access.email, aomEmail:'', supEmail:'', hubCode:'' },
+      defaultPath:{ saomEmail:rank==='SAOM'?access.email:'', aomEmail:'', supEmail:'', hubCode:'' },
       defaultView:nodeToView_(root),
       stationCount:allowedStations.length
     };
@@ -5749,10 +5759,11 @@ function buildDrillContext_(access, permissionModel) {
   };
 }
 
-function buildSaomDrillNode_(email, candidateStations) {
+function buildSaomDrillNode_(email, candidateStations, level) {
   email = normalizeEmail_(email);
+  const role=level||'SAOM';
   const stations = (candidateStations || []).filter(function(s) {
-    return emailListHas_(s.saom, email);
+    return emailListHas_(s[role.toLowerCase()], email);
   });
   const aomEmails = uniqueEmailsFromStations_(stations, 'aom');
   const aoms = aomEmails
@@ -5760,7 +5771,7 @@ function buildSaomDrillNode_(email, candidateStations) {
     .filter(function(node) { return node.hubCount > 0; });
 
   return {
-    level:'SAOM',
+    level:role,
     value:email,
     email:email,
     label:permissionDisplayNameForEmail_(email),
@@ -5902,7 +5913,7 @@ function assertDrillPathAccess_(access, path) {
     return { path:Object.assign({}, supPath, { hubCode:hub.value }), view:nodeToView_(hub) };
   }
 
-  if (rank === 'ADMIN') {
+  if (rank === 'ADMIN' || rank === 'ROM') {
     let saom = null;
     let aomPool = ctx.aoms || [];
 
@@ -5989,6 +6000,7 @@ function resolveDrillView(path) {
 function allowedLevelsForRank_(rank) {
   switch (normalizeRank_(rank)) {
     case 'ADMIN': return ['CITY','SAOM','AOM','SUP','HUB'];
+    case 'ROM': return ['ROM','SAOM','AOM','SUP','HUB'];
     case 'SAOM': return ['SAOM','AOM','SUP','HUB'];
     case 'AOM': return ['AOM','SUP','HUB'];
     case 'SUP': return ['SUP','HUB'];
@@ -6003,7 +6015,7 @@ function buildScopeContext_(access, permissionModel) {
   const model = permissionModel || getPermissionModel_(false);
   const users = model.users || {};
   const stations = model.stations || [];
-  const options = { CITY:[], SAOM:[], AOM:[], SUP:[], HUB:[] };
+  const options = { CITY:[], ROM:[], SAOM:[], AOM:[], SUP:[], HUB:[] };
 
   if (rank === 'ADMIN') {
     options.CITY = [{ value:APP.CITY_VALUE, label:APP.CITY_LABEL, hubCount:stations.length }];
@@ -6013,9 +6025,12 @@ function buildScopeContext_(access, permissionModel) {
     options.HUB = stations.map(function(s) { return { value:s.hubCode, label:s.hubName, hubCount:1 }; });
   }
 
-  if (rank === 'SAOM') {
-    options.SAOM = [{ value:access.email, label:'SAOM • ' + (access.displayName || permissionDisplayNameForEmail_(access.email, model)), hubCount:(access.hubCodes || []).length }];
+  if (rank === 'ROM' || rank === 'SAOM') {
+    options[rank] = [{ value:access.email, label:rank+' • ' + (access.displayName || permissionDisplayNameForEmail_(access.email, model)), hubCount:(access.hubCodes || []).length }];
     const allowed = makeHubSet_(access.hubCodes || []);
+    if(rank==='ROM')options.SAOM=permissionUsersByRank_(model,'SAOM').map(u=>{
+      const o=permissionUserScopeOption_(u,'SAOM');o.hubCount=intersectHubCodes_(u.hubCodes,access.hubCodes).length;return o;
+    }).filter(o=>o.hubCount>0);
     const aoms = {}, sups = {};
     stations.forEach(function(s) {
       if (!allowed[normalizeCompare_(s.hubCode)]) return;
@@ -6078,6 +6093,7 @@ function chooseDefaultScope_(rank, options) {
   if (rank === 'ADMIN' && options.CITY.length) {
     return copyScopeOption_('CITY', options.CITY[0]);
   }
+  if (rank === 'ROM' && options.ROM.length) return copyScopeOption_('ROM', options.ROM[0]);
   if (rank === 'SAOM' && options.SAOM.length) {
     return copyScopeOption_('SAOM', options.SAOM[0]);
   }
@@ -6147,7 +6163,7 @@ function assertScopeAccess_(access, scopeType, scopeValue) {
     hubCodes = (model.stations || []).map(function(s) { return s.hubCode; });
   } else if (type === 'HUB') {
     hubCodes = [hit.value];
-  } else if (type === 'SAOM' || type === 'AOM' || type === 'SUP') {
+  } else if (type === 'ROM' || type === 'SAOM' || type === 'AOM' || type === 'SUP') {
     const u = (model.users || {})[normalizeEmail_(hit.value)];
     hubCodes = u ? (u.hubCodes || []).slice() : [];
 
@@ -6233,7 +6249,7 @@ function normalizeRank_(value) {
   }
 
   if (
-    ['ADMIN', 'NORMAL', 'SAOM', 'AOM', 'SUP', 'HUB']
+    ['ADMIN', 'NORMAL', 'ROM', 'SAOM', 'AOM', 'SUP', 'HUB']
       .includes(v)
   ) {
     return v;
@@ -6257,7 +6273,7 @@ function normalizeOrgType_(value) {
   }
 
   if (
-    ['SAOM', 'AOM', 'SUP', 'HUB']
+    ['ROM', 'SAOM', 'AOM', 'SUP', 'HUB']
       .includes(v)
   ) {
     return v;
@@ -6305,7 +6321,7 @@ function debugDatabaseBinding() {
     hasAdhocUser:Boolean(userSheet),
     permissionSheet:permissionSheet ? permissionSheet.getName() : '',
     orgScopeUsed:false,
-    note:'Adhoc ADMIN overrides Permission. Permission ranks: SAOM > AOM > SUP > HUB.'
+    note:'Adhoc ADMIN overrides Permission. Permission ranks: ROM > SAOM > AOM > SUP > HUB.'
   };
 }
 
@@ -11457,7 +11473,7 @@ function refreshPermissionSchemaV167() {
   clearPermissionCache_(true);
   bumpSecurityVersion_();
   const model = getPermissionModel_(true);
-  const counts = { SAOM:0, AOM:0, SUP:0, HUB:0 };
+  const counts = { ROM:0, SAOM:0, AOM:0, SUP:0, HUB:0 };
   Object.keys(model.users || {}).forEach(function(email) {
     const r = normalizeRank_(model.users[email].rank);
     if (counts[r] !== undefined) counts[r] += 1;

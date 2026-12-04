@@ -106,6 +106,12 @@ function prepareData(data){
       ledger.push({sheet:name,row:table.length,kind:'mock_missing_dtc_hub',hubCode:hub[0]});
     }
   }
+  const exportedFc=back['FC T1026']&&back['FC T1126'];
+  if(exportedFc){
+    // Excel removes slashes from the tab names used by the DTC reader.
+    back['FC T10/26']=back['FC T1026'];
+    back['FC T11/26']=back['FC T1126'];
+  }else{
   const fc=back.FC||[],fcNames=new Set(fc.slice(2).map(row=>key(row[0])));
   for(const hub of permissions)if(!fcNames.has(key(hub[1]))){fc.push([hub[1]]);ledger.push({sheet:'FC',row:fc.length,kind:'mock_missing_forecast_hub',hubCode:hub[0]});}
   fc.slice(2).forEach((row,ri)=>{for(let ci=1;ci<fc[1].length;ci++)if(/Forecast/i.test(String(fc[1][ci]))&&(row[ci]==null||row[ci]==='')){row[ci]=Math.round(1400+seed(row[0]+'fc'+ci)*4500);ledger.push({sheet:'FC',row:ri+3,column:ci+1,kind:'mock_missing_cell'});}});
@@ -134,7 +140,9 @@ function prepareData(data){
   back['FC T11/26']=fcNov;
   front['FC T11/26']=fcNov;
   ledger.push({sheet:'FC T11/26',kind:'mock_monthly_fc',rows:fcNov.length-2});
-  const provenance={mode:'LOCAL_XLSX_AND_MOCK',importedAt:new Date().toISOString(),asOf:anchor,
+  }
+  const provenance={mode:data.backend.mockProfile?'LOCAL_SUPABASE_AND_SHEET_MOCK':'LOCAL_XLSX_AND_MOCK',importedAt:new Date().toISOString(),asOf:anchor,
+    workbookMock:data.backend.mockProfile,
     files:Object.values(data).map(b=>b.name),hubs:permissions.length,
     mockCellsAndRows:ledger.length,mockSources:['Missing KPI cells and current-month HUB/day rows','Missing D0, attendance, DTC and FC coverage','BigQuery FLM volume, claims and lost adapters'],
     policy:'Existing nonblank workbook values are preserved. Mock data is deterministic and local only. Local settings changes are stored separately.',ledger};

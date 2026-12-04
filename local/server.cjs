@@ -16,7 +16,8 @@ function page() {
   // Initialize the Apps Script adapter synchronously in the document. The UI
   // starts immediately and must not depend on a separate script request.
   const bridge = 'window.__LOCAL_DATA__ = ' + JSON.stringify({
-    mode:app.provenance.mode,hubs:app.provenance.hubs,mockCellsAndRows:app.provenance.mockCellsAndRows
+    mode:app.provenance.mode,hubs:app.provenance.hubs,mockCellsAndRows:app.provenance.mockCellsAndRows,
+    claimsMockAsOf:app.provenance.workbookMock?.claimsMockReference.LOST.latestDate
   }).replace(/</g,'\\u003c') + ';\n' + fs.readFileSync(path.join(__dirname, 'bridge.js'), 'utf8');
   return html.replace('<head>', () => '<head><script data-local-bridge>' + bridge + '</script>');
 }
@@ -26,7 +27,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.method === 'GET' && req.url === '/') return send(200, 'text/html; charset=utf-8', page());
     if (req.method === 'GET' && req.url === '/local-bridge.js') return send(200, 'text/javascript; charset=utf-8', fs.readFileSync(path.join(__dirname, 'bridge.js')));
-    if (req.method === 'GET' && req.url === '/health') return send(200, 'application/json', JSON.stringify({ ok: true, mode: 'local-xlsx-and-mock' }));
+    if (req.method === 'GET' && req.url === '/health') return send(200, 'application/json', JSON.stringify({ ok: true, mode: getRuntime().provenance.mode }));
     if (req.method === 'GET' && req.url === '/api/local-data') {
       const {ledger,...summary}=getRuntime().provenance;
       return send(200,'application/json; charset=utf-8',JSON.stringify(summary));

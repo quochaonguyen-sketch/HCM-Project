@@ -320,6 +320,138 @@ function flmTeamVolumeBuild_(raw,fc,ctx){
   const missingHubs=ctx.codes.map(code=>{const r=records[code+'|'+ctx.closing],h=ctx.byCode[code]||{};return {hubCode:code,station:h.hubName||h.stationName||code,missingRow:!r,missingFields:fields.filter(f=>!r||r[f]==null)}}).filter(h=>h.missingFields.length);
   return {found:raw.length>0,totals:totals,series:series,hubRows:hubRows,dataAsOf:raw.map(r=>r.d).sort().pop()||null,coverage:{expectedHubs:ctx.codes.length,reportingHubs:closing.reportingHubs,metrics:totals.metricCoverage,missingHubs:missingHubs},backlogMismatches:mismatches,limitations:['Detailed aging, inbound and capacity require separate sources; they are not inferred from the volume table.'],formulas:{fm:'max(0, Pickup Requests − Pickup Done)',lm:'max(0, Assigned − Delivered + LM Return Inbound − Returned)',gap:'Actual / Forecast − 1; only HUBs with both inputs',dtc:'Backlog for reporting HUBs / average positive daily volume L14D for the same HUB cohort; only complete cohort days',risk:'Closing-day backlog / average backlog L30D for the same HUB cohort − 1; only complete cohort days (>15% needs review)'}};
 }
+const FLM_CLAIMS_TABLES = Object.freeze({lost:'lost_claims',prelost:'prelost_claims',alert:'alert_claims'});
+const FLM_CLAIMS_TABS = Object.freeze({lost:'LOST',prelost:'[Urgent]',alert:'[Alert]'});
+
+function flmTeamGetClaimsReport(request){
+  const r=request||{},ctx=flmTeamContext_('compensated',r);
+  assertPageAccess_(ctx.access,'compensated');
+  const kinds=r.tab==='lost'?['lost']:r.tab==='risk'?['prelost','alert']:null;
+  if(!kinds)throw Error('FLM_CLAIMS_TAB_INVALID');
+  const props=PropertiesService.getScriptProperties(),key=props.getProperty('FLM_CLAIMS_SUPABASE_KEY');
+  let mock=null;
+  if(!key){
+    try{const book=SpreadsheetApp.openById(flmTeamLostDbSheetId_());if(book.__localFixture==='sheet-mock')mock=book;}catch(_){}
+    if(!mock)throw Error('Chưa cấu hình nguồn Supabase cho Claims.');
+  }
+  return flmTeamCached_('claims-report:'+r.tab,ctx,[{revision:mock?'mock-v1':'supabase-v1'}],r.force===true,()=>{
+    const sources={};
+    kinds.forEach(kind=>{
+      const cutoff=kind==='lost'?ctx.closing:ctx.anchor;
+      try{sources[kind]=flmClaimsReportSource_(kind,cutoff,ctx,key,mock);}
+      catch(err){
+        if(r.tab==='lost')throw err;
+        sources[kind]={date:'',rows:[],duplicates:0,missingIds:0,conflicts:0,error:String(err.message||err)};
+      }
+    });
+    if(kinds.every(kind=>sources[kind].error))throw Error(kinds.map(kind=>kind+': '+sources[kind].error).join(' · '));
+    let volume=null;
+    if(!mock&&sources.lost&&sources.lost.date){
+      try{volume=flmClaimsReportVolume_(ctx,sources.lost.date);}catch(_){}
+    }
+    return {scope:ctx.scope,sources:sources,volume:volume,mode:mock?'sheet-mock':'supabase',checkedAt:new Date().toISOString()};
+  },{ttlSeconds:120,cacheIf:report=>Object.values(report.sources).every(source=>!source.error)});
+}
+
+function flmClaimsReportSource_(kind,cutoff,ctx,key,mock){
+  const isLost=kind==='lost';
+  let rows=[],date='';
+  if(mock){
+    const sheet=mock.getSheetByName(FLM_CLAIMS_TABS[kind]);
+    if(!sheet)throw Error('Thiếu tab dữ liệu mẫu '+FLM_CLAIMS_TABS[kind]);
+    const [headers,...values]=sheet.getDataRange().getDisplayValues();
+    rows=values.map(values=>Object.fromEntries(headers.map((name,i)=>[name,values[i]])))
+      .map(r=>Object.assign(r,{claim_date:r.report_date,hub:r.station_name,order_id:r.shipment_id,status:r.stage,amount:isLost?r.cogs:null}));
+    date=rows.reduce((max,r)=>r.claim_date<=cutoff&&r.claim_date>max?r.claim_date:max,'');
+  }else{
+    const endpoint='https://aqvcybxcfgicxmzpczgd.supabase.co/rest/v1/'+FLM_CLAIMS_TABLES[kind];
+    const headers={apikey:key};
+    if(key.indexOf('eyJ')===0)headers.Authorization='Bearer '+key;
+    const fetchRows=query=>{
+      const response=UrlFetchApp.fetch(endpoint+'?'+query,{headers:headers,muteHttpExceptions:true,followRedirects:false});
+      const code=response.getResponseCode();
+      if(code!==200&&code!==206)throw Error('Supabase '+kind+' · HTTP '+code);
+      const data=JSON.parse(response.getContentText());
+      if(!Array.isArray(data))throw Error('FLM_CLAIMS_RESPONSE_INVALID');
+      return data;
+    };
+    const latest=fetchRows('select=claim_date&claim_date=lte.'+cutoff+'&order=claim_date.desc&limit=1');
+    date=latest.length?flmTeamDay_(latest[0].claim_date):'';
+    if(date>cutoff)throw Error('FLM_CLAIMS_DATE_MISMATCH');
+    if(date){
+      const from=isLost?flmTeamShift_(date,-29):date;
+      const month=date.slice(0,7)+'-01';
+      const start=isLost&&month<from?month:from;
+      // Keep each request under the Apps Script URL length limit.
+      for(let i=0;i<ctx.codes.length;i+=50){
+        const query='claim_date=gte.'+start+'&claim_date=lte.'+date+
+          '&hub_code=in.'+encodeURIComponent('('+ctx.codes.slice(i,i+50).map(code=>JSON.stringify(code)).join(',')+')')+
+          '&order=claim_date.desc,order_id.asc,'+(isLost?'id.asc':'hub_code.asc,cogs.asc,reason.asc');
+        for(let offset=0;;){
+          const page=fetchRows(query+'&limit=1000&offset='+offset);
+          if(!page.length)break;
+          offset+=page.length;
+          rows=rows.concat(page);
+          if(rows.length>FLM_TEAM_CFG.maxRows)throw Error('FLM_CLAIMS_RESULT_TOO_LARGE');
+        }
+      }
+    }
+  }
+  const l30d=date&&flmTeamShift_(date,-29),mtd=date&&date.slice(0,7)+'-01';
+  const from=isLost&&mtd<l30d?mtd:l30d;
+  const allowed=new Set(ctx.codes),orders=new Map(),conflicts=new Set();
+  let duplicates=0,missingIds=0;
+  if(date)rows.forEach(r=>{
+    if(r.claim_date>date||r.claim_date<(isLost?from:date))return;
+    const hubCode=String(r.hub_code||'').trim()||(mock?ctx.aliases[flmTeamAlias_(r.hub)]:null);
+    if(!allowed.has(hubCode))return;
+    const orderId=String(r.order_id||'').trim();
+    if(!orderId||/^(?:-|0|n\/a)$/i.test(orderId)){missingIds++;return;}
+    let log=r.error_log;
+    if(typeof log==='string'){try{log=JSON.parse(log);}catch(_){log=null;}}
+    const money=isLost?(flmTeamNum_(log&&log.amount)??flmTeamNum_(r.amount)):flmTeamNum_(r.cogs);
+    const item={orderId:orderId,date:r.claim_date,hubCode:hubCode,hub:ctx.byCode[hubCode].hubName,
+      money:money,reason:isLost?(log&&log.reason||r.reason||'Chưa ghi lý do'):(r.reason||''),
+      lastUser:r.last_user||r.feedback_detail||'',status:r.status||'',
+      feedback:r.feedback||'',aging:flmTeamNum_(r.aging),riskType:isLost?'':kind};
+    const id=JSON.stringify([hubCode,item.date,orderId.toUpperCase()]),previous=orders.get(id);
+    if(previous){
+      duplicates++;
+      if(previous.money!=null&&item.money!=null&&previous.money!==item.money){
+        previous.money=null;
+        conflicts.add(id);
+      }
+    }
+    if(!previous||!conflicts.has(id)&&previous.money==null&&item.money!=null)orders.set(id,item);
+  });
+  return {date:date,rows:Array.from(orders.values()),duplicates:duplicates,missingIds:missingIds,conflicts:conflicts.size};
+}
+
+function flmClaimsReportVolume_(ctx,closing){
+  const month=closing.slice(0,7)+'-01',l30d=flmTeamShift_(closing,-29),from=month<l30d?month:l30d;
+  const params=ctx.params.map(p=>p.name==='from'||p.name==='closing'?
+    Object.assign({},p,{parameterValue:{value:p.name==='from'?from:closing}}):p);
+  const rows=flmTeamQuery_('SELECT TO_JSON_STRING(t) FROM (SELECT station,d,COUNT(*) AS n,ANY_VALUE(lm_fwd_in) AS volume FROM '+
+    flmTeamTable_('flm_volume_snapshot')+' WHERE d BETWEEN @from AND @closing AND '+flmTeamStationSql_('station')+' GROUP BY station,d) t',{params:params});
+  const byHub=Object.create(null);
+  rows.forEach(r=>{
+    const code=ctx.aliases[flmTeamAlias_(r.station)];
+    if(!code||r.d<from||r.d>closing)return;
+    const days=byHub[code]||(byHub[code]=Object.create(null)),volume=flmTeamNum_(r.volume);
+    days[r.d]=Object.prototype.hasOwnProperty.call(days,r.d)||Number(r.n)!==1||volume<0?null:volume;
+  });
+  const totals={mtd:{},l30d:{}};
+  ctx.codes.forEach(code=>{
+    const days=byHub[code]||{};
+    [['mtd',month],['l30d',l30d]].forEach(([period,start])=>{
+      const values=[];
+      for(let day=start;day<=closing;day=flmTeamShift_(day,1))values.push(days[day]);
+      totals[period][code]=flmTeamSum_(values);
+    });
+  });
+  return totals;
+}
+
 function flmTeamGetClaims(request){
   const ctx=flmTeamContext_('compensated',request);
   ctx.force=request&&request.force===true;
@@ -1008,13 +1140,14 @@ function flmTeamGetHubOrders(request){
   const hubCode=String(r.hubCode||'').trim();
   if(!hubCode)throw Error('FLM_HUB_CODE_REQUIRED');
   const ctx=flmTeamContext_('compensated',r);
+  assertPageAccess_(ctx.access,'compensated');
   const allowed=new Set((ctx.codes||[]).map(String));
   if(!allowed.has(hubCode))throw Error('HUB_ACCESS_DENIED');
   const info=ctx.byCode[hubCode]||{};
   const stationName=info.hubName||info.stationName||hubCode;
   const masterMap=flmMasterHubMap_();
   
-  const cacheKey='flm:hub-orders:v2:'+ctx.anchor+':'+hubCode;
+  const cacheKey='flm:hub-orders:v3:'+ctx.anchor+':'+hubCode;
   if(!r.force){
     const cached=flmCacheGet_(cacheKey);
     if(cached)return cached;
@@ -1062,7 +1195,7 @@ function flmTeamGetHubOrders(request){
             }
             if(!d||d<minDate||d>ctx.closing)continue;
             const stationRaw=String(row[cStation]||'').trim();
-            const code=flmMatchHubCode_(stationRaw,masterMap);
+            const code=masterMap.aliases[flmTeamAlias_(stationRaw)];
             if(code!==hubCode)continue;
             const shipId=cShip>=0?String(row[cShip]||'').trim():'—';
             const reason=cReason>=0&&row[cReason]?String(row[cReason]):'Chưa ghi lý do';
@@ -1098,7 +1231,7 @@ function flmTeamGetHubOrders(request){
           for(let i=0;i<chunkValues.length;i++){
             const row=chunkValues[i];
             const stationRaw=String(row[cStation]||'').trim();
-            const code=flmMatchHubCode_(stationRaw,masterMap);
+            const code=masterMap.aliases[flmTeamAlias_(stationRaw)];
             if(code!==hubCode)continue;
             const rawDate=row[cDate];let d='';
             if(rawDate instanceof Date)d=Utilities.formatDate(rawDate,'Asia/Ho_Chi_Minh','yyyy-MM-dd');
@@ -1143,7 +1276,7 @@ function flmTeamGetHubOrders(request){
       const bqSql='SELECT TO_JSON_STRING(t) FROM (SELECT shipment_id, d, amt, reason, station FROM '+flmTeamTable_('flm_lost_current')+' WHERE mapped AND d BETWEEN @from AND @closing AND '+flmTeamStationSql_('station')+' ORDER BY d DESC LIMIT 1000) t';
       const bqRows=flmTeamQuery_(bqSql,ctx);
       bqRows.forEach(r=>{
-        const code=flmMatchHubCode_(r.station,masterMap);
+        const code=masterMap.aliases[flmTeamAlias_(r.station)];
         if(code===hubCode){
           lostList.push({shipmentId:r.shipment_id||('SPX'+String(hubCode).replace(/\D/g,'')+(r.d||'').replace(/-/g,'')),date:r.d,reason:r.reason||'Chưa ghi lý do',amount:r.amount||r.amt});
         }
@@ -1156,7 +1289,7 @@ function flmTeamGetHubOrders(request){
       const claimSql='SELECT TO_JSON_STRING(t) FROM (SELECT source, station, shipment_id, snapshot_date, group_aging, stage, cogs, high_value, feedback FROM '+flmTeamTable_('flm_claim_current')+' WHERE snapshot_date = @anchor AND '+flmTeamStationSql_('station')+' LIMIT 1000) t';
       const cRows=flmTeamQuery_(claimSql,ctx);
       cRows.forEach(r=>{
-        const code=flmMatchHubCode_(r.station,masterMap);
+        const code=masterMap.aliases[flmTeamAlias_(r.station)];
         if(code===hubCode){
           const item={shipmentId:r.shipment_id||('SPX'+String(hubCode).replace(/\D/g,'')+(r.snapshot_date||'').replace(/-/g,'')),date:r.snapshot_date||ctx.anchor,aging:r.group_aging||'0-3 days',stage:r.stage||'UNKNOWN',cogs:r.cogs||0,highValue:!!r.high_value,feedback:r.feedback||'Chưa phản hồi'};
           if(r.source==='urgent')urgentList.push(item);
